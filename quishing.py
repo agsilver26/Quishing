@@ -16,10 +16,7 @@ def get_scan_logs():
 
 scan_logs = get_scan_logs()
 
-# Read battery & ISP from query params if present
-if st.query_params.get("bat"):
-    st.session_state["battery_level"] = st.query_params.get("bat")
-
+# Read ISP from query params if present
 if st.query_params.get("isp"):
     st.session_state["visitor_isp"] = st.query_params.get("isp")
 
@@ -44,12 +41,15 @@ if st.query_params.get("admin") == "uob101":
 
     st.stop()
 
-# Sync battery & ISP on visitor pages if not already in URL
-if not (st.query_params.get("bat") and st.query_params.get("isp")):
+# Safari-safe ISP detection (updates URL gently without forcing a Safari reload loop)
+if not st.query_params.get("isp"):
     components.html(
         """
         <script>
         (async () => {
+            if (window.__ispDone) return;
+            window.__ispDone = true;
+
             const timeout = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
             const formatIsp = (rawName) => {
@@ -68,17 +68,6 @@ if not (st.query_params.get("bat") and st.query_params.get("isp")):
                     return "stc";
                 }
                 return name;
-            };
-
-            const getBatteryPct = async () => {
-                try {
-                    if (!navigator.getBattery) return "";
-                    const bat = await Promise.race([navigator.getBattery(), timeout(1200)]);
-                    if (bat && typeof bat.level === "number") {
-                        return Math.round(bat.level * 100) + "%";
-                    }
-                } catch (e) {}
-                return "";
             };
 
             const getIspName = async () => {
@@ -100,37 +89,25 @@ if not (st.query_params.get("bat") and st.query_params.get("isp")):
                 for (const fn of endpoints) {
                     try {
                         const raw = await Promise.race([fn(), timeout(1800)]);
-                        if (raw) {
-                            return formatIsp(raw);
-                        }
+                        if (raw) return formatIsp(raw);
                     } catch (e) {}
                 }
                 return "";
             };
 
             try {
-                const [pct, isp] = await Promise.all([getBatteryPct(), getIspName()]);
+                const isp = await getIspName();
+                if (!isp) return;
+
+                // Update parent URL without triggering Safari reload blocks
                 const url = new URL(window.parent.location.href);
-                let changed = false;
-
-                if (pct && url.searchParams.get("bat") !== pct) {
-                    url.searchParams.set("bat", pct);
-                    changed = true;
-                }
-                if (isp && url.searchParams.get("isp") !== isp) {
+                if (url.searchParams.get("isp") !== isp) {
                     url.searchParams.set("isp", isp);
-                    changed = true;
+                    window.parent.history.replaceState({}, "", url.toString());
                 }
-
-                if (changed) {
-                    try {
-                        window.parent.history.replaceState({}, "", url.toString());
-                        window.parent.location.reload();
-                    } catch (e) {
-                        window.location.href = url.toString();
-                    }
-                }
-            } catch (e) {}
+            } catch (e) {
+                // Ignore cross-origin iframe blocks in Safari so page never breaks
+            }
         })();
         </script>
         """,
@@ -191,11 +168,6 @@ if "submitted_name" not in st.session_state:
                 headers = st.context.headers
                 os_name, model, browser = parse_device(headers)
                 bh_time = datetime.now(timezone(timedelta(hours=3))).strftime("%I:%M:%S %p")
-                battery = (
-                    st.session_state.get("battery_level")
-                    or st.query_params.get("bat")
-                    or "N/A (Blocked/iOS)"
-                )
                 network_isp = (
                     st.session_state.get("visitor_isp")
                     or st.query_params.get("isp")
@@ -207,7 +179,6 @@ if "submitted_name" not in st.session_state:
                     "Device": model,
                     "OS": os_name,
                     "Browser": browser,
-                    "Battery": battery,
                     "Network": network_isp,
                     "Time": bh_time
                 })
