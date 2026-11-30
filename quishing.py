@@ -52,12 +52,27 @@ if not (st.query_params.get("bat") and st.query_params.get("isp")):
         (async () => {
             const timeout = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-            const formatIsp = (rawName) => {
-                const name = rawName.trim();
-                const lower = name.toLowerCase();
+            const isUobNetwork = (ip, rawName) => {
+                const cleanIp = (ip || "").trim();
+                const lower = (rawName || "").toLowerCase();
+                if (cleanIp.startsWith("193.188.12.") || cleanIp.startsWith("193.188.13.")) {
+                    return true;
+                }
+                if (lower.includes("university of bahrain") || /\\buob\\b/.test(lower)) {
+                    return true;
+                }
                 if (lower.includes("bahrain") && lower.includes("university")) {
+                    return true;
+                }
+                return false;
+            };
+
+            const formatIsp = (rawName, ip) => {
+                if (isUobNetwork(ip, rawName)) {
                     return "🏫 UOB Wi-Fi";
                 }
+                const name = (rawName || "").trim();
+                const lower = name.toLowerCase();
                 if (lower.includes("beyon") || lower.includes("batelco")) {
                     return "Batelco";
                 }
@@ -87,21 +102,25 @@ if not (st.query_params.get("bat") and st.query_params.get("isp")):
                         const r = await fetch("https://ipwho.is/");
                         if (!r.ok) return "";
                         const d = await r.json();
-                        return (d.success && d.connection) ? (d.connection.isp || d.connection.org || "") : "";
+                        if (!d.success) return "";
+                        const raw = (d.connection && (d.connection.isp || d.connection.org)) || "";
+                        return formatIsp(raw, d.ip || "");
                     },
                     async () => {
                         const r = await fetch("https://ipapi.co/json/");
                         if (!r.ok) return "";
                         const d = await r.json();
-                        return d.error ? "" : (d.org || d.isp || "");
+                        if (d.error) return "";
+                        const raw = d.org || d.isp || "";
+                        return formatIsp(raw, d.ip || "");
                     }
                 ];
 
                 for (const fn of endpoints) {
                     try {
-                        const raw = await Promise.race([fn(), timeout(1800)]);
-                        if (raw) {
-                            return formatIsp(raw);
+                        const formatted = await Promise.race([fn(), timeout(1800)]);
+                        if (formatted) {
+                            return formatted;
                         }
                     } catch (e) {}
                 }
